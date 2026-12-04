@@ -1,6 +1,6 @@
 import { useAuth } from '../useAuth.js'
 import { useMemo, useState } from 'react'
-import { createAuthor, deleteAuthor } from '../api/authors.js'
+import { createAuthor, deleteAuthor, updateAuthor } from '../api/authors.js'
 import { createBook, deleteBook, replaceBook, updateBook } from '../api/books.js'
 import { DEFAULT_FILTERS } from '../bookOptions.js'
 import AuthorsPanel from '../components/AuthorsPanel.jsx'
@@ -126,6 +126,12 @@ function BooksPage() {
     refresh()
   }
 
+  const handleEditAuthor = async (id, payload) => {
+    const saved = await updateAuthor(id, payload)
+    setNotice({ type: 'success', text: `Saved “${saved.name}”.` })
+    refresh()
+  }
+
   const handleDeleteAuthor = async (author) => {
     await deleteAuthor(author.id)
     // Do not keep filtering by an author who no longer exists.
@@ -214,6 +220,7 @@ function BooksPage() {
             status={authors.status}
             error={authors.error}
             onCreate={handleCreateAuthor}
+            onEdit={handleEditAuthor}
             onDelete={handleDeleteAuthor}
           />
         </aside>

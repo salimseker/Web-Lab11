@@ -1,12 +1,7 @@
 import { useState } from 'react'
 import ErrorMessage from './ErrorMessage.jsx'
 
-/**
- * The authors with a delete button each. The server refuses to delete an
- * author who still has books (409); its message is shown under the list.
- * Nothing disappears before the server has confirmed the delete.
- */
-function AuthorList({ authors, status, error, onDelete }) {
+function AuthorList({ authors, status, error, onEdit, onDelete }) {
   const [deletingId, setDeletingId] = useState(null)
   const [deleteError, setDeleteError] = useState(null)
 
@@ -25,7 +20,7 @@ function AuthorList({ authors, status, error, onDelete }) {
     }
   }
 
-  if (status === 'error' && authors.length === 0) {
+  if (status === 'error') {
     return (
       <p className="form-error" role="alert">
         Could not load the authors: {error}
@@ -53,15 +48,16 @@ function AuthorList({ authors, status, error, onDelete }) {
                 {author.name}
                 {author.born != null && <span className="hint"> (born {author.born})</span>}
               </span>
-              <button
-                type="button"
-                className="button button--danger button--small"
-                disabled={deletingId !== null}
-                onClick={() => handleDelete(author)}
-                aria-label={`Delete ${author.name}`}
-              >
-                {deletingId === author.id ? 'Deleting…' : 'Delete'}
-              </button>
+              {onEdit && (
+                <div className="author-actions">
+                  <button className="button button--small" disabled={deletingId !== null}
+                    onClick={() => onEdit(author)} aria-label={`Edit ${author.name}`}>Edit</button>
+                  <button className="button button--danger button--small" disabled={deletingId !== null}
+                    onClick={() => handleDelete(author)} aria-label={`Delete ${author.name}`}>
+                    {deletingId === author.id ? 'Deleting…' : 'Delete'}
+                  </button>
+                </div>
+              )}
             </li>
           ))}
         </ul>

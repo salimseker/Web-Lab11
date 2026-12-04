@@ -3,10 +3,10 @@ import ErrorMessage from './ErrorMessage.jsx'
 
 const EMPTY_VALUES = Object.freeze({ name: '', born: '' })
 
-// `born` is optional: it is only sent when the user typed a year.
-const toPayload = (values) => ({
+// A blank year clears the old value when editing.
+const toPayload = (values, editing) => ({
   name: values.name,
-  ...(values.born.trim() !== '' && { born: Number(values.born) }),
+  ...(values.born ? { born: Number(values.born) } : editing ? { born: null } : {}),
 })
 
 /**
@@ -14,8 +14,8 @@ const toPayload = (values) => ({
  * unique index refuses a second author with the same name (409); that
  * message, or the `details` of a failed validation, is shown here.
  */
-function AuthorForm({ onSubmit }) {
-  const [values, setValues] = useState(EMPTY_VALUES)
+function AuthorForm({ author, onSubmit, onCancel }) {
+  const [values, setValues] = useState(author ? { name: author.name, born: String(author.born ?? '') } : EMPTY_VALUES)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState(null)
 
@@ -31,7 +31,7 @@ function AuthorForm({ onSubmit }) {
     setIsSubmitting(true)
     setError(null)
     try {
-      await onSubmit(toPayload(values))
+      await onSubmit(toPayload(values, Boolean(author)))
       setValues(EMPTY_VALUES)
     } catch (submitError) {
       setError(submitError)
@@ -41,7 +41,7 @@ function AuthorForm({ onSubmit }) {
   }
 
   return (
-    <form className="author-form" onSubmit={handleSubmit} noValidate aria-label="Add an author">
+    <form className="author-form" onSubmit={handleSubmit} noValidate aria-label={author ? 'Edit author' : 'Add an author'}>
       <div className="author-form__row">
         <div className="field">
           <label htmlFor="author-name">Name</label>
@@ -56,8 +56,9 @@ function AuthorForm({ onSubmit }) {
       <ErrorMessage error={error} />
 
       <button type="submit" className="button" disabled={isSubmitting}>
-        {isSubmitting ? 'Adding…' : 'Add author'}
+        {isSubmitting ? 'Saving…' : author ? 'Save author' : 'Add author'}
       </button>
+      {author && <button type="button" className="button" disabled={isSubmitting} onClick={onCancel}>Cancel</button>}
     </form>
   )
 }

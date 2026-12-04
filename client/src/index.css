@@ -689,3 +689,12 @@ input[type='checkbox'] {
   gap: 12px;
   overflow-wrap: anywhere;
 }
+
+.author-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.authors__item > span {
+  overflow-wrap: anywhere;
+}

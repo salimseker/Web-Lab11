@@ -10,3 +10,5 @@ export const createAuthor = (author) => request('/api/authors', { method: 'POST'
 
 /** DELETE /api/authors/:id: the server answers 409 if the author still has books. */
 export const deleteAuthor = (id) => request(authorPath(id), { method: 'DELETE' })
+
+export const updateAuthor = (id, body) => request(authorPath(id), { method: 'PATCH', body })
