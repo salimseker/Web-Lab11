@@ -1,13 +1,10 @@
-// ---------------------------------------------------------------------------
-// npm run seed
-// Empties the authors and books collections, then inserts the sample data.
-// Safe to run again and again: every run starts from empty collections, so
-// the unique indexes never see the same author or book twice.
-// ---------------------------------------------------------------------------
+import { User } from './models/User.js';
+import { hashPassword, validPassword } from './passwords.js';
+import { saveAdmin } from './admin.js';
 import mongoose from 'mongoose';
-import { connectToDatabase, describeDatabase } from './db.js';
+import { connectToDatabase } from './db.js';
 import { Author } from './models/Author.js';
-import { Book } from './models/Book.js';
+import { Book, initBooks } from './models/Book.js';
 
 const SEED_AUTHORS = [
   { name: 'J.R.R. Tolkien', born: 1892 },
@@ -34,34 +31,38 @@ const SEED_BOOKS = [
   { title: 'The Left Hand of Darkness', author: 'Ursula K. Le Guin', year: 1969, genre: 'science', read: false },
 ];
 
-async function seed() {
-  await connectToDatabase();
-  console.log(`Connected to ${describeDatabase()}`);
-
-  // Make sure the unique indexes exist, so the data below is checked by them.
-  await Promise.all([Author.init(), Book.init()]);
-
-  // Books first: they point at authors.
-  const deletedBooks = await Book.deleteMany({});
-  const deletedAuthors = await Author.deleteMany({});
-  console.log(`Removed ${deletedBooks.deletedCount} books and ${deletedAuthors.deletedCount} authors`);
-
-  // insertMany runs the schema validators on every document.
-  const authors = await Author.insertMany(SEED_AUTHORS);
-  const idByName = new Map(authors.map((author) => [author.name, author._id]));
-
-  const books = await Book.insertMany(
-    SEED_BOOKS.map((book) => ({ ...book, author: idByName.get(book.author) })),
-  );
-  console.log(`Inserted ${authors.length} authors and ${books.length} books`);
+const password = process.env.SEED_PASSWORD;
+if (!validPassword(password)) {
+  console.error('Set SEED_PASSWORD (at least 8 characters and at most 72 bytes)');
+  process.exit(1);
 }
 
 try {
-  await seed();
-} catch (error) {
-  console.error('Seeding failed:', error.message);
+  await connectToDatabase();
+  await Promise.all([Author.init(), User.init(), initBooks()]);
+  await Book.deleteMany({});
+  await Author.deleteMany({});
+  await User.deleteMany({});
+
+  const readers = [];
+  for (const email of ['ada@example.com', 'ali@example.com']) {
+    readers.push(await User.create({ email, passwordHash: await hashPassword(password) }));
+  }
+  await saveAdmin('admin@example.com', password);
+
+  const authors = await Author.insertMany(SEED_AUTHORS);
+  const idByName = new Map(authors.map((author) => [author.name, author._id]));
+  const books = await Book.insertMany(
+    SEED_BOOKS.map((book, index) => ({
+      ...book,
+      author: idByName.get(book.author),
+      owner: readers[index % 2]._id,
+    })),
+  );
+  console.log(`Inserted 2 readers, 1 admin, ${authors.length} authors and ${books.length} books`);
+} catch {
+  console.error('Could not seed the database. Check MongoDB and the indexes.');
   process.exitCode = 1;
 } finally {
-  // Always close the connection, otherwise Node keeps running.
   await mongoose.disconnect();
 }
