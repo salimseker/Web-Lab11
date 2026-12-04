@@ -1,7 +1,13 @@
-// ---------------------------------------------------------------------------
-// The shared request helper. books.js and authors.js build on it, and they
-// are the ONLY files that talk to the API: components never call fetch.
-// ---------------------------------------------------------------------------
+let token = null
+let onUnauthorized
+
+export function setToken(value) {
+  token = value
+}
+
+export function setUnauthorizedHandler(handler) {
+  onUnauthorized = handler
+}
 
 // Vite exposes variables that start with VITE_ on import.meta.env.
 const BASE_URL = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '')
@@ -65,18 +71,23 @@ export async function requestWithHeaders(path, { method = 'GET', body, signal } 
   }
 
   const hasBody = body !== undefined
+  const sentToken = token
   const options = {
     method,
     signal,
-    ...(hasBody && {
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    }),
+    headers: {
+      ...(hasBody && { 'Content-Type': 'application/json' }),
+      ...(sentToken && { Authorization: `Bearer ${sentToken}` }),
+    },
+    body: hasBody ? JSON.stringify(body) : undefined,
   }
 
   const response = await sendRequest(`${BASE_URL}${path}`, options)
   const data = response.status === HTTP_NO_CONTENT ? null : await readJson(response)
 
+  if (response.status === 401 && sentToken && sentToken === token) {
+    onUnauthorized?.()
+  }
   if (!response.ok) {
     throw new ApiError(data?.error ?? `Request failed with status ${response.status}`, {
       status: response.status,

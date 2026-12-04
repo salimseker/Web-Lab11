@@ -676,3 +676,16 @@ input[type='checkbox'] {
     transform: none;
   }
 }
+
+.login {
+  max-width: 440px;
+  padding-top: 10vh;
+}
+
+.account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
