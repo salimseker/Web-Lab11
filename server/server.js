@@ -68,6 +68,6 @@ try {
   await Promise.all([Author.init(), User.init(), initBooks()]);
   app.listen(port, () => console.log('Reading List API listening on port', port));
 } catch {
-  console.error('Cannot start API. Check MongoDB and collection indexes.');
+  console.error('Cannot start API. Check MONGODB_URI, MongoDB and collection indexes.');
   process.exit(1);
 }

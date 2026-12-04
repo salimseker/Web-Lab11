@@ -20,7 +20,7 @@ try {
   await saveAdmin(ADMIN_EMAIL, ADMIN_PASSWORD);
   console.log('Administrator saved');
 } catch {
-  console.error('Could not save administrator. Check the database connection and email.');
+  console.error('Could not save administrator. Check MONGODB_URI and the email.');
   process.exitCode = 1;
 } finally {
   await mongoose.disconnect();

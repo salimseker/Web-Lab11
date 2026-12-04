@@ -61,7 +61,7 @@ try {
   );
   console.log(`Inserted 2 readers, 1 admin, ${authors.length} authors and ${books.length} books`);
 } catch {
-  console.error('Could not seed the database. Check MongoDB and the indexes.');
+  console.error('Could not seed the database. Check MONGODB_URI, MongoDB and the indexes.');
   process.exitCode = 1;
 } finally {
   await mongoose.disconnect();
