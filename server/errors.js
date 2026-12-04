@@ -23,8 +23,9 @@ function duplicateMessage(error) {
   const value = error.keyValue ?? {};
   // The title index has a collation, so MongoDB reports its value as a
   // binary "collation key", not the text: the message cannot quote it.
+  if (fields.includes('email')) return 'Email already registered';
   if (fields.includes('title')) {
-    return 'This author already has a book with this title (upper/lower case is ignored)';
+    return 'This book is already in your list';
   }
   if (fields.includes('name')) {
     return `An author named "${value.name}" already exists`;

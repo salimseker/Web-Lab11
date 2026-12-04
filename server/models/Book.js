@@ -19,6 +19,7 @@ export const BOOK_DEFAULTS = Object.freeze({ genre: 'other', read: false, rating
 
 const bookSchema = new mongoose.Schema(
   {
+    owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, immutable: true },
     title: textRules('Title', TITLE_MAX_LENGTH),
 
     // REFERENCE: only the author's ObjectId is stored in the book.
@@ -80,10 +81,15 @@ const bookSchema = new mongoose.Schema(
   schemaOptions,
 );
 
-// No two books with the same title by the same author. The collation makes
-// the comparison case-insensitive, so "Dune" and "DUNE" count as duplicates.
-// `author` comes first so the same index also serves "all books of this
-// author" (the ?author= filter and the check before deleting an author).
-bookSchema.index({ author: 1, title: 1 }, { unique: true, collation: CASE_INSENSITIVE });
+// A title can appear in different users' lists.
+bookSchema.index({ owner: 1, author: 1, title: 1 }, { unique: true, collation: CASE_INSENSITIVE });
 
 export const Book = mongoose.model('Book', bookSchema);
+
+// Assignment 10 used a global unique index. Adding a new index doesn't remove it.
+export async function initBooks() {
+  await Book.init();
+  if (await Book.collection.indexExists('author_1_title_1')) {
+    await Book.collection.dropIndex('author_1_title_1');
+  }
+}

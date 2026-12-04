@@ -1,4 +1,4 @@
-// Pieces used by BOTH schemas (Author and Book), so the rules and the JSON
+// Pieces used by all schemas, so the rules and the JSON
 // shape are written once.
 
 export const MIN_YEAR = 1000;
@@ -11,11 +11,11 @@ const currentYear = () => new Date().getFullYear();
  * It returns a NEW object instead of deleting keys from `ret`.
  */
 export function toClientJSON(doc, ret) {
-  const { _id, __v, ...fields } = ret;
+  const { _id, __v, passwordHash, ...fields } = ret;
   return { id: String(_id), ...fields };
 }
 
-/** Schema options shared by both models. */
+/** Schema options shared by all models. */
 export const schemaOptions = {
   timestamps: true, // createdAt and updatedAt, maintained by Mongoose
   strict: true, // unknown fields in a body are ignored (this is the default)
