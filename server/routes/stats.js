@@ -1,4 +1,3 @@
-import express from 'express';
 import { Book } from '../models/Book.js';
 import { handleDatabaseError } from '../errors.js';
 
@@ -31,13 +30,12 @@ const GENRE_PIPELINE = [{ $group: { _id: '$genre', count: { $sum: 1 } } }, { $so
 // With no books at all, $group returns no document: use these numbers.
 const EMPTY_TOTALS = Object.freeze({ total: 0, read: 0, averageRating: null });
 
-export const statsRouter = express.Router();
-
-statsRouter.get('/', async (req, res, next) => {
+export async function getStats(req, res, next) {
+  const mine = { $match: { owner: req.user._id } };
   try {
     const [[totals = EMPTY_TOTALS], genres] = await Promise.all([
-      Book.aggregate(TOTALS_PIPELINE),
-      Book.aggregate(GENRE_PIPELINE),
+      Book.aggregate([mine, ...TOTALS_PIPELINE]),
+      Book.aggregate([mine, ...GENRE_PIPELINE]),
     ]);
     res.json({
       total: totals.total,
@@ -49,4 +47,4 @@ statsRouter.get('/', async (req, res, next) => {
   } catch (error) {
     handleDatabaseError(error, res, next);
   }
-});
+}

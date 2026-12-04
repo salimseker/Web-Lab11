@@ -1,8 +1,7 @@
-import express from 'express';
 import { Author } from '../models/Author.js';
 import { BOOK_DEFAULTS, Book, CASE_INSENSITIVE } from '../models/Book.js';
 import { handleDatabaseError, sendError } from '../errors.js';
-import { isValidId, readBody, readIdParam } from './common.js';
+import { isValidId, readBody } from './common.js';
 import { parseBookQuery, toFilter, toPaging } from './bookQuery.js';
 
 // Fields a client may send for a book (everything else is ignored).
@@ -45,17 +44,15 @@ async function checkAuthorExists(res, fields) {
   return true;
 }
 
-export const booksRouter = express.Router();
-
 // GET /api/books?genre&read&author&tag&q&sort&order&limit&page
 // The body is ONE page of books; X-Total-Count is the number of books that
 // match the same filter on all pages together.
-booksRouter.get('/', async (req, res, next) => {
+export async function listBooks(req, res, next) {
   const parsed = parseBookQuery(req.query);
   if (!parsed.ok) {
     return sendError(res, 400, parsed.error);
   }
-  const filter = toFilter(parsed.value);
+  const filter = { ...toFilter(parsed.value), owner: req.user._id };
   const { sort, skip, limit } = toPaging(parsed.value);
   try {
     // The page and the count do not depend on each other: run them together.
@@ -72,15 +69,12 @@ booksRouter.get('/', async (req, res, next) => {
   } catch (error) {
     handleDatabaseError(error, res, next);
   }
-});
+}
 
-booksRouter.get('/:id', async (req, res, next) => {
-  const id = readIdParam(req, res, 'book');
-  if (id === null) {
-    return;
-  }
+export async function getBook(req, res, next) {
+  const { id } = req.params;
   try {
-    const book = await Book.findById(id).populate('author', AUTHOR_SUMMARY);
+    const book = await Book.findOne({ _id: id, owner: req.user._id }).populate('author', AUTHOR_SUMMARY);
     if (!book) {
       return notFound(res, id);
     }
@@ -88,10 +82,10 @@ booksRouter.get('/:id', async (req, res, next) => {
   } catch (error) {
     handleDatabaseError(error, res, next);
   }
-});
+}
 
 // POST /api/books: the schema validates, the unique index answers 409.
-booksRouter.post('/', async (req, res, next) => {
+export async function addBook(req, res, next) {
   const fields = readBody(req, res, BOOK_FIELDS);
   if (fields === null) {
     return;
@@ -100,13 +94,13 @@ booksRouter.post('/', async (req, res, next) => {
     if (!(await checkAuthorExists(res, fields))) {
       return;
     }
-    const book = await Book.create(fields);
+    const book = await Book.create({ ...fields, owner: req.user._id });
     await book.populate('author', AUTHOR_SUMMARY);
     res.status(201).location(`/api/books/${book.id}`).json(book);
   } catch (error) {
     handleDatabaseError(error, res, next);
   }
-});
+}
 
 /**
  * Shared body of PUT and PATCH: find -> change -> save().
@@ -116,16 +110,13 @@ booksRouter.post('/', async (req, res, next) => {
  * rating validator would not be the book.)
  */
 async function changeBook(req, res, next, buildChanges) {
-  const id = readIdParam(req, res, 'book');
-  if (id === null) {
-    return;
-  }
+  const { id } = req.params;
   const fields = readBody(req, res, BOOK_FIELDS);
   if (fields === null) {
     return;
   }
   try {
-    const book = await Book.findById(id);
+    const book = await Book.findOne({ _id: id, owner: req.user._id });
     if (!book) {
       return notFound(res, id);
     }
@@ -133,6 +124,7 @@ async function changeBook(req, res, next, buildChanges) {
       return;
     }
     book.set(buildChanges(fields));
+    book.$where = { owner: req.user._id };
     await book.save();
     await book.populate('author', AUTHOR_SUMMARY);
     res.json(book);
@@ -142,18 +134,15 @@ async function changeBook(req, res, next, buildChanges) {
 }
 
 // PUT /api/books/:id: the body must be a complete book.
-booksRouter.put('/:id', (req, res, next) => changeBook(req, res, next, toReplacement));
+export const replaceBook = (req, res, next) => changeBook(req, res, next, toReplacement);
 
 // PATCH /api/books/:id: only the fields sent are changed.
-booksRouter.patch('/:id', (req, res, next) => changeBook(req, res, next, (fields) => fields));
+export const editBook = (req, res, next) => changeBook(req, res, next, (fields) => fields);
 
-booksRouter.delete('/:id', async (req, res, next) => {
-  const id = readIdParam(req, res, 'book');
-  if (id === null) {
-    return;
-  }
+export async function deleteBook(req, res, next) {
+  const { id } = req.params;
   try {
-    const deleted = await Book.findByIdAndDelete(id);
+    const deleted = await Book.findOneAndDelete({ _id: id, owner: req.user._id });
     if (!deleted) {
       return notFound(res, id);
     }
@@ -162,4 +151,4 @@ booksRouter.delete('/:id', async (req, res, next) => {
   } catch (error) {
     handleDatabaseError(error, res, next);
   }
-});
+}
