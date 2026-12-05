@@ -82,3 +82,475 @@ Open [the books page](http://localhost:5173/books). Register a new account or lo
 The old unique index on author and title remained in MongoDB after the schema changed. Initialization creates the owner, author and title index and removes the old index by name. Existing books without owners stay invisible until assigned or replaced by a fresh seed.
 
 On reload, the books, authors and stats requests could start together. The provider now sets the token before calling `/api/me` and waits for that check before mounting the books page. The request helper also ignores late 401 responses from a different session.
+
+## Browser and database evidence
+
+### Chrome Network
+
+From `http://localhost:5173`, reloading the protected page produced an `OPTIONS http://localhost:3000/api/me` request before the GET. Chrome sent `Access-Control-Request-Method: GET` and `Access-Control-Request-Headers: authorization`. The preflight had no bearer token. These were the CORS headers in the Network response.
+
+```http
+HTTP/1.1 204 No Content
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Allow-Methods: GET,HEAD,PUT,PATCH,POST,DELETE
+Access-Control-Allow-Headers: authorization
+Access-Control-Expose-Headers: X-Total-Count,Location
+```
+
+Chrome then sent the GET with the bearer token. The same preflight worked for `/api/stats`. The browser checks also covered redirecting back to `/books?from=test#list`, a failed login, registration, an admin editing an author, hidden author controls for readers and an invalid stored token.
+
+### MongoDB
+
+The running Compose project was named `assignment-11`. These are the equivalent commands from the project root. The salt and digest are masked.
+
+```sh
+docker compose exec mongo mongosh readinglist11 --quiet --eval 'db.users.findOne()'
+docker compose exec mongo mongosh readinglist11 --quiet --eval 'db.books.findOne()'
+```
+
+```js
+// db.users.findOne()
+{
+  _id: ObjectId('6b17180ef5049460a2241e35'),
+  email: 'ada@example.com',
+  passwordHash: '$2b$12$[redacted]',
+  role: 'user',
+  createdAt: ISODate('2026-12-07T20:33:18.841Z'),
+  updatedAt: ISODate('2026-12-07T20:33:18.841Z'),
+  __v: 0
+}
+
+// db.books.findOne()
+{
+  _id: ObjectId('6b17180ff5049460a2241e3e'),
+  owner: ObjectId('6b17180ef5049460a2241e35'),
+  title: 'The Hobbit',
+  author: ObjectId('6b17180ff5049460a2241e37'),
+  year: 1937,
+  genre: 'fantasy',
+  read: true,
+  rating: 5,
+  tags: [
+    'classic',
+    'adventure',
+    'dragons'
+  ],
+  __v: 0,
+  createdAt: ISODate('2026-12-07T20:33:19.443Z'),
+  updatedAt: ISODate('2026-12-07T20:33:19.443Z')
+}
+```
+
+Ada's record contains a normalized email, a salted bcrypt hash with cost 12, a role and timestamps. There is no plaintext password or token. The book's `owner` matches Ada's `_id`. Its `author` is another ObjectId pointing to the shared author document. The API populates the author's name for display.
+
+## HTTP evidence
+
+The following 20 responses were captured with `curl --include` against the local API. The login token is redacted, so that example retains the original Content-Length and ETag. Requests with secrets used standard input. For example, with a valid token already in the shell variable `TOKEN`, a protected request can be repeated like this.
+
+```sh
+printf 'Authorization: Bearer %s\n' "$TOKEN" | curl --include -H @- http://localhost:3000/api/me
+```
+
+For the role test the JSON body included `"role":"admin"` alongside the email and password. For the owner test, Ali submitted the following body with his own token. Compare the returned owner with the two `/api/me` responses.
+
+```json
+{"title":"The Hobbit","year":1937,"author":"6b17180ff5049460a2241e37","owner":"6b17180ef5049460a2241e35"}
+```
+
+The tampering test changed only the payload's role and kept the original signature. The expiry test signed a separate HS256 token for Ada with `expiresIn: '1s'` and waited 1.6 seconds before the request. The temporary book was removed before comparing statistics. The successful admin deletion used a newly added author with no books.
+
+### Register a reader
+
+`POST /api/auth/register`
+
+```http
+HTTP/1.1 201 Created
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 154
+ETag: W/"9a-BgFzo4PstuyHrsjqlo5jDJ2w5uQ"
+Date: Mon, 07 Dec 2026 20:35:50 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"id":"6b1718a6ad2f09b5bd1ba674","email":"reader@example.com","role":"user","createdAt":"2026-12-07T20:35:50.021Z","updatedAt":"2026-12-07T20:35:50.021Z"}
+```
+
+### Register with an extra `"role":"admin"` field
+
+`POST /api/auth/register`
+
+```http
+HTTP/1.1 201 Created
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 153
+ETag: W/"99-ZF80tHUw+q4WcQpY4wEN4ad8HBU"
+Date: Mon, 07 Dec 2026 20:35:50 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"id":"6b1718a6ad2f09b5bd1ba675","email":"extra@example.com","role":"user","createdAt":"2026-12-07T20:35:50.315Z","updatedAt":"2026-12-07T20:35:50.315Z"}
+```
+
+### Register the same email with spaces and different casing
+
+`POST /api/auth/register`
+
+```http
+HTTP/1.1 409 Conflict
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 36
+ETag: W/"24-5B56xuvmw3IrU+e3WAtyoxowjFk"
+Date: Mon, 07 Dec 2026 20:35:50 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"Email already registered"}
+```
+
+### Register with an invalid email
+
+`POST /api/auth/register`
+
+```http
+HTTP/1.1 400 Bad Request
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 39
+ETag: W/"27-7wBqbEJA8Gs1lohhZDpHVb4Lplw"
+Date: Mon, 07 Dec 2026 20:35:50 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"Enter a valid email address"}
+```
+
+### Log in as Ada with uppercase email
+
+`POST /api/auth/login`
+
+```http
+HTTP/1.1 200 OK
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 339
+ETag: W/"153-JPDcADQXbC9HASaMm1oFs1HKspc"
+Date: Mon, 07 Dec 2026 20:35:51 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"token":"[redacted]","user":{"id":"6b17180ef5049460a2241e35","email":"ada@example.com","role":"user","createdAt":"2026-12-07T20:33:18.841Z","updatedAt":"2026-12-07T20:33:18.841Z"}}
+```
+
+### Wrong password
+
+`POST /api/auth/login`
+
+```http
+HTTP/1.1 401 Unauthorized
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+WWW-Authenticate: Bearer
+Content-Type: application/json; charset=utf-8
+Content-Length: 37
+ETag: W/"25-3YG4LRpklFolV4uVOnUIRm2hZA0"
+Date: Mon, 07 Dec 2026 20:35:52 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"Invalid email or password"}
+```
+
+### Unknown email
+
+`POST /api/auth/login`
+
+```http
+HTTP/1.1 401 Unauthorized
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+WWW-Authenticate: Bearer
+Content-Type: application/json; charset=utf-8
+Content-Length: 37
+ETag: W/"25-3YG4LRpklFolV4uVOnUIRm2hZA0"
+Date: Mon, 07 Dec 2026 20:35:52 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"Invalid email or password"}
+```
+
+### Ada’s account
+
+`GET /api/me`
+
+```http
+HTTP/1.1 200 OK
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 151
+ETag: W/"97-EI8urGWyVmMCNj1ELparXG0LvF8"
+Date: Mon, 07 Dec 2026 20:35:54 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"id":"6b17180ef5049460a2241e35","email":"ada@example.com","role":"user","createdAt":"2026-12-07T20:33:18.841Z","updatedAt":"2026-12-07T20:33:18.841Z"}
+```
+
+### No token
+
+`GET /api/me`
+
+```http
+HTTP/1.1 401 Unauthorized
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+WWW-Authenticate: Bearer
+Content-Type: application/json; charset=utf-8
+Content-Length: 35
+ETag: W/"23-5acMW0iwqotvKDNixkkFKwa08HY"
+Date: Mon, 07 Dec 2026 20:35:54 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"Authentication required"}
+```
+
+### Edited role, original signature
+
+`GET /api/me`
+
+```http
+HTTP/1.1 401 Unauthorized
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+WWW-Authenticate: Bearer
+Content-Type: application/json; charset=utf-8
+Content-Length: 35
+ETag: W/"23-5acMW0iwqotvKDNixkkFKwa08HY"
+Date: Mon, 07 Dec 2026 20:35:54 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"Authentication required"}
+```
+
+### Expired token
+
+`GET /api/me`
+
+```http
+HTTP/1.1 401 Unauthorized
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+WWW-Authenticate: Bearer
+Content-Type: application/json; charset=utf-8
+Content-Length: 35
+ETag: W/"23-5acMW0iwqotvKDNixkkFKwa08HY"
+Date: Mon, 07 Dec 2026 20:35:56 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"Authentication required"}
+```
+
+### Ali requests Ada’s book
+
+`GET /api/books/6b17180ff5049460a2241e3e`
+
+```http
+HTTP/1.1 404 Not Found
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 59
+ETag: W/"3b-p+xan1djJeKkALiqzJPHJcH87uQ"
+Date: Mon, 07 Dec 2026 20:35:56 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"Book with id 6b17180ff5049460a2241e3e not found"}
+```
+
+### Ali’s account before the ownership test
+
+`GET /api/me`
+
+```http
+HTTP/1.1 200 OK
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 151
+ETag: W/"97-B9tLiAOfH8uHS7hOJSRRgIoKdc8"
+Date: Mon, 07 Dec 2026 20:35:56 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"id":"6b17180ff5049460a2241e36","email":"ali@example.com","role":"user","createdAt":"2026-12-07T20:33:19.118Z","updatedAt":"2026-12-07T20:33:19.118Z"}
+```
+
+### Ali sends Ada’s owner id and copies her title
+
+`POST /api/books`
+
+```http
+HTTP/1.1 201 Created
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Location: /api/books/6b1718acad2f09b5bd1ba678
+Content-Type: application/json; charset=utf-8
+Content-Length: 299
+ETag: W/"12b-7vFPQct2oW1KmNSVVCQOAz6jfxY"
+Date: Mon, 07 Dec 2026 20:35:56 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"id":"6b1718acad2f09b5bd1ba678","owner":"6b17180ff5049460a2241e36","title":"The Hobbit","author":{"id":"6b17180ff5049460a2241e37","name":"J.R.R. Tolkien"},"year":1937,"genre":"other","read":false,"rating":null,"tags":[],"createdAt":"2026-12-07T20:35:56.793Z","updatedAt":"2026-12-07T20:35:56.793Z"}
+```
+
+### Remove the test copy before checking totals
+
+`DELETE /api/books/6b1718acad2f09b5bd1ba678`
+
+```http
+HTTP/1.1 204 No Content
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Date: Mon, 07 Dec 2026 20:35:56 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+```
+
+### Reader tries to delete a shared author
+
+`DELETE /api/authors/6b17180ff5049460a2241e37`
+
+```http
+HTTP/1.1 403 Forbidden
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 41
+ETag: W/"29-ggeyS0112wjoG6AaIc31KQpcR/Y"
+Date: Mon, 07 Dec 2026 20:35:56 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"Administrator access required"}
+```
+
+### Admin passes the role check but the author still has books
+
+`DELETE /api/authors/6b17180ff5049460a2241e37`
+
+```http
+HTTP/1.1 409 Conflict
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 77
+ETag: W/"4d-AptUaI5nD2sMbQLlyk2Q435rBuc"
+Date: Mon, 07 Dec 2026 20:35:56 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"error":"Cannot delete J.R.R. Tolkien: they still have 2 books in the list"}
+```
+
+### Admin deletes an unused author
+
+`DELETE /api/authors/6b1718acad2f09b5bd1ba67a`
+
+```http
+HTTP/1.1 204 No Content
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Date: Mon, 07 Dec 2026 20:35:56 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+```
+
+### Ada’s statistics
+
+`GET /api/stats`
+
+```http
+HTTP/1.1 200 OK
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 111
+ETag: W/"6f-GZ6bNbcmfQdA8OV/Lk4XJYdY3cU"
+Date: Mon, 07 Dec 2026 20:35:57 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"total":5,"read":3,"unread":2,"averageRating":4.7,"byGenre":{"fiction":2,"fantasy":1,"history":1,"science":1}}
+```
+
+### Ali’s statistics
+
+`GET /api/stats`
+
+```http
+HTTP/1.1 200 OK
+X-Powered-By: Express
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Expose-Headers: X-Total-Count,Location
+Content-Type: application/json; charset=utf-8
+Content-Length: 99
+ETag: W/"63-Y5rL1d6LooX0Bb13Qu5ThMqspCg"
+Date: Mon, 07 Dec 2026 20:35:57 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"total":4,"read":3,"unread":1,"averageRating":3.5,"byGenre":{"fantasy":2,"fiction":1,"science":1}}
+```
