@@ -554,3 +554,43 @@ Keep-Alive: timeout=5
 
 {"total":4,"read":3,"unread":1,"averageRating":3.5,"byGenre":{"fantasy":2,"fiction":1,"science":1}}
 ```
+
+## Reasoning and experiments
+
+### 1. Why does middleware order matter?
+
+A second copy of the server on port 3099 ran `cors` after `requireAuth`. Chrome reported “Response to preflight request doesn't pass access control check” and a missing `Access-Control-Allow-Origin` header. The first failure was `OPTIONS /api/me` with 401 because the browser asks for permission to send the Authorization header before it sends the token. Chrome stopped there, so the GET never reached the server.
+
+### 2. Why bcrypt?
+
+SHA-256 is designed to be fast, which lets someone with a stolen database test many guesses per second. Bcrypt adds a random salt and an adjustable amount of work per guess. Three local `performance.now()` measurements around awaited hashes took 67.7, 68.1 and 67.7 ms at cost 10, then 1339.7, 1119.0 and 1180.3 ms at cost 14. Four more rounds of doubling mean about 16 times the work, which slows both attackers and real logins, so the application uses cost 12.
+
+### 3. What happens when the role changes inside the token?
+
+The test decoded Ada's middle JWT segment from base64url, changed `user` to `admin` and encoded it again with the original header and signature. The server returned 401 because the signature no longer matched the signed data. Calling `jwt.decode` on that same token returned the edited admin role without checking its signature, so trusting it would let the caller choose permissions.
+
+### 4. When should the API use 401, 403 and 404?
+
+A missing token on `/api/me` gets 401 because there is no verified identity yet, so a role denial or a missing account would be misleading. Ada's attempt to delete Tolkien gets 403 because the user is authenticated and can see the author but lacks the required role. Ali's request for Ada's book gets 404 because it is absent from his list, and a 403 would reveal that the book exists while a 401 would reject a valid session.
+
+### 5. Can login errors reveal whether an account exists?
+
+Five alternating curl measurements in milliseconds gave **276.2, 275.5, 276.4, 277.5, 272.4** for a wrong password and **276.9, 273.9, 277.9, 275.2, 273.4** for an unknown address. Both returned the same 401, Bearer challenge and JSON error, with overlapping timings. An early return for unknown emails would skip bcrypt and make them much faster. A dummy comparison reduces that signal, though database caching and document loading could still produce small differences across many trials.
+
+### 6. Does logging out invalidate the token?
+
+After clicking Log out in Chrome, the session disappeared from localStorage. Replaying the old bearer token with curl against `/api/me` still returned 200 because the signature and expiry remained valid and the account still existed. Immediate revocation would require server-side state, such as a list of revoked token identifiers checked on each request until expiry.
+
+### 7. What are the risks of browser storage?
+
+The client keeps only the token and user in localStorage under `reading-list-session`. An XSS vulnerability could run JavaScript in the application's origin and steal that token. An HttpOnly cookie would prevent direct JavaScript access, but browsers attach cookies automatically, so the application would need CSRF protection.
+
+## Self-study notes
+
+- [bcrypt input limits](https://github.com/kelektiv/node.bcrypt.js#security-issues-and-concerns) explain that bcrypt processes only the first 72 bytes. Different suffixes could otherwise match the same hash. The minimum counts Unicode code points and `Buffer.byteLength` measures UTF-8 bytes. Tests accepted 18 four-byte emoji and rejected 19, and login also rejected an extra suffix beyond 72 bytes.
+- [OWASP authentication guidance](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-responses) shows how an early exit can reveal an unknown username. The server generates a dummy cost-12 hash once at startup and uses it when the database has no match.
+- [Node crypto](https://nodejs.org/api/crypto.html#cryptorandombytessize-callback) provides cryptographically strong random bytes. The setup command converts 32 random bytes to 64 hex characters, which are easy to put in a local environment file.
+- [jsonwebtoken](https://github.com/auth0/node-jsonwebtoken#jwtverifytoken-secretorpublickey-options-callback) supports an explicit list of allowed algorithms. Verification allows only HS256. Expiry raises `TokenExpiredError`, a subclass of `JsonWebTokenError`, which also covers invalid signatures. Both get a generic 401. Database exceptions go to Express separately. A test with a failing user lookup returned 500.
+- [HTTP semantics, section 15.5.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.2) requires a challenge on a 401 response. The shared helper sets `WWW-Authenticate: Bearer` so the client knows the accepted scheme.
+- [Token expiry options](https://github.com/auth0/node-jsonwebtoken#jwtsignpayload-secretorprivatekey-options-callback) allow a time string with units. A one-second lifetime makes the expiry test repeatable without editing a signed payload or changing the computer clock.
+- [OAuth 2.0, section 1.5](https://www.rfc-editor.org/rfc/rfc6749.html#section-1.5) describes refresh tokens. A client can exchange one at the authorization server for a new access token. This project issues only an access token and requires login again after expiry.
